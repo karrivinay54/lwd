@@ -1,0 +1,36 @@
+# Phase 0: Software check configuration (Reacher-v5)
+# Purpose: verify MuJoCo, Gymnasium, Stable-Baselines3 PPO, TensorBoard, and checkpoint resume.
+
+phase: 0
+env_id: "Reacher-v5"
+seed: 42
+
+# Laptop-friendly settings (Ryzen 3 3250U, 8 GB RAM, CPU only)
+n_envs: 2
+vec_env_type: "dummy"  # "dummy" (low RAM) or "subproc"
+
+total_timesteps: 100000
+checkpoint_freq_steps: 25000  # total env steps between checkpoints
+eval_episodes: 10
+eval_freq_steps: 25000
+
+# Standard Stable-Baselines3 PPO settings (no custom PPO)
+ppo:
+  policy: "MlpPolicy"
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.0
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  device: "cpu"
+
+paths:
+  output_dir: "results/raw/phase0_reacher/seed_42/software_check"
+  tb_log_dir: "results/raw/phase0_reacher/seed_42/software_check/tensorboard"
+  checkpoint_dir: "results/raw/phase0_reacher/seed_42/software_check/checkpoints"
+  final_model_path: "results/raw/phase0_reacher/seed_42/software_check/final_model"
