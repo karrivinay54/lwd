@@ -1,0 +1,49 @@
+# Phase 2: Kinova Gen3 Lite reaching environment & DLS IK configuration
+
+mjcf_path: "models/gen3_lite.xml"
+tool_site_name: "tool_frame_site"
+
+# Control & physics timing
+physics_timestep_s: 0.002
+control_freq_hz: 20
+# 25 physics substeps per control step (0.05 s)
+substeps: 25
+
+# Recorded nominal actuator gains (copied from Phase 1 MJCF for transparency)
+actuator_kp: [120.0, 160.0, 120.0, 80.0, 80.0, 60.0]
+actuator_kv: [12.0, 16.0, 12.0, 8.0, 8.0, 6.0]
+effort_limits_nm: [10.0, 14.0, 10.0, 7.0, 7.0, 7.0]
+
+# Action & episode
+action_scale_rad: 0.05
+max_episode_steps: 100
+start_q_nominal_rad: [0.0, 0.35, -0.9, 0.0, 0.55, 0.0]
+start_q_noise_rad: 0.10
+
+# Success & reward
+success_dist_threshold_m: 0.02
+success_hold_steps: 10
+reward:
+  dist_weight: 1.0          # -dist_weight * distance (m)
+  success_bonus: 1.0        # +1.0 first true success only
+  action_smooth_coef: 0.01  # -0.01 * ||a_t - a_{t-1}||^2
+  collision_penalty: 1.0    # -1.0 on collision (terminates episode)
+
+# Target sets (fixed; test set MUST stay unused until Phase 4)
+targets:
+  val_path: "data/targets_val.npz"
+  test_path: "data/targets_test.npz"
+  n_val: 100
+  n_test: 100
+  val_seed: 101
+  test_seed: 202
+  min_tool_height_m: 0.05
+  min_dist_from_start_m: 0.10
+
+# Damped Least Squares IK baseline (tuned & frozen on 100 validation targets)
+ik:
+  damping_lambda: 0.1
+  gain_k: 0.5
+  # Grid used for Phase 2 validation-only tuning (15 configs)
+  tune_lambdas: [0.02, 0.05, 0.1]
+  tune_gains: [0.5, 0.8, 1.0, 1.5, 2.0]
