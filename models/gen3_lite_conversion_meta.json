@@ -1,0 +1,148 @@
+{
+  "source_urdf": "third_party\\ros2_kortex\\kortex_description\\robots\\gen3_lite.urdf",
+  "output_mjcf": "models\\gen3_lite.xml",
+  "physics_timestep": 0.002,
+  "integrator": "implicitfast",
+  "joint_limits_and_actuators": {
+    "joint_1": {
+      "lower": -2.69,
+      "upper": 2.69,
+      "effort": 10.0,
+      "velocity_urdf": 1.6,
+      "urdf_joint_range": [
+        -2.69,
+        2.69
+      ],
+      "ros2_control_range": [
+        -2.69,
+        2.69
+      ],
+      "approx": {
+        "kp": 120.0,
+        "kv": 12.0,
+        "damping": 0.5,
+        "frictionloss": 0.2,
+        "armature": 0.02
+      }
+    },
+    "joint_2": {
+      "lower": -2.69,
+      "upper": 2.36,
+      "effort": 14.0,
+      "velocity_urdf": 1.6,
+      "urdf_joint_range": [
+        -2.69,
+        2.69
+      ],
+      "ros2_control_range": [
+        -2.69,
+        2.36
+      ],
+      "approx": {
+        "kp": 160.0,
+        "kv": 16.0,
+        "damping": 0.8,
+        "frictionloss": 0.3,
+        "armature": 0.03
+      }
+    },
+    "joint_3": {
+      "lower": -2.69,
+      "upper": 2.69,
+      "effort": 10.0,
+      "velocity_urdf": 1.6,
+      "urdf_joint_range": [
+        -2.69,
+        2.69
+      ],
+      "ros2_control_range": [
+        -2.69,
+        2.69
+      ],
+      "approx": {
+        "kp": 120.0,
+        "kv": 12.0,
+        "damping": 0.5,
+        "frictionloss": 0.2,
+        "armature": 0.02
+      }
+    },
+    "joint_4": {
+      "lower": -2.59,
+      "upper": 2.59,
+      "effort": 7.0,
+      "velocity_urdf": 1.6,
+      "urdf_joint_range": [
+        -2.59,
+        2.59
+      ],
+      "ros2_control_range": [
+        -2.59,
+        2.59
+      ],
+      "approx": {
+        "kp": 80.0,
+        "kv": 8.0,
+        "damping": 0.3,
+        "frictionloss": 0.15,
+        "armature": 0.01
+      }
+    },
+    "joint_5": {
+      "lower": -2.57,
+      "upper": 2.57,
+      "effort": 7.0,
+      "velocity_urdf": 1.6,
+      "urdf_joint_range": [
+        -2.57,
+        2.57
+      ],
+      "ros2_control_range": [
+        -2.57,
+        2.57
+      ],
+      "approx": {
+        "kp": 80.0,
+        "kv": 8.0,
+        "damping": 0.3,
+        "frictionloss": 0.15,
+        "armature": 0.01
+      }
+    },
+    "joint_6": {
+      "lower": -2.59,
+      "upper": 2.59,
+      "effort": 7.0,
+      "velocity_urdf": 3.2,
+      "urdf_joint_range": [
+        -2.59,
+        2.59
+      ],
+      "ros2_control_range": [
+        -2.59,
+        2.59
+      ],
+      "approx": {
+        "kp": 60.0,
+        "kv": 6.0,
+        "damping": 0.2,
+        "frictionloss": 0.1,
+        "armature": 0.008
+      }
+    }
+  },
+  "meshes_copied": [
+    "arm_link.STL",
+    "base_link.STL",
+    "forearm_link.STL",
+    "gripper_base_link.STL",
+    "left_finger_dist_link.STL",
+    "left_finger_prox_link.STL",
+    "lower_wrist_link.STL",
+    "right_finger_dist_link.STL",
+    "right_finger_prox_link.STL",
+    "shoulder_link.STL",
+    "upper_wrist_link.STL"
+  ],
+  "gripper_mode": "fixed at zero pose (reaching-only project; preserves mass/inertia)"
+}
