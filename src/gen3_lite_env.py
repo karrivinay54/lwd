@@ -11,7 +11,13 @@ Follows PLAN.md exactly:
   FK of q_meas for ee_to_target; qvel and q_des are noise-free; obs_hold_count and
   obs_bonus_given are computed from measured distance.
 - Reward and true episode success use the TRUE tool_frame position and true counter.
-- Terminates early ONLY on collision; truncates at max_episode_steps (100).
+- target_source MUST be set explicitly: "random" (training) or an existing .npz path
+  (evaluation only). Fails immediately if missing or file does not exist.
+- Collisions DO NOT end the episode: keep stepping, apply -1.0 once per control step
+  with any contact. Episode always runs 100 steps (truncated=True, terminated=False).
+- Success requires the 10-step true-distance hold AND no collision anywhere in the episode.
+- set_dynamics_params calls mujoco.mj_setConst(model, data) after changing mass/inertia,
+  then resets the state.
 """
 
 from __future__ import annotations
@@ -33,13 +39,17 @@ class Gen3LiteReachEnv(gym.Env):
 
     def __init__(
         self,
+        target_source: str | Path,
         config_path: str | Path = "configs/phase2_env.yaml",
-        targets_path: str | Path | None = None,
-        use_fixed_targets: bool = True,
         obs_noise_std: float = 0.0,
         render_mode: str | None = None,
     ) -> None:
         super().__init__()
+        if target_source is None or str(target_source).strip() == "":
+            raise ValueError(
+                "target_source must be set explicitly to 'random' or a path to an existing .npz target file."
+            )
+
         self.config_path = Path(config_path)
         with self.config_path.open("r", encoding="utf-8") as f:
             self.cfg: dict[str, Any] = yaml.safe_load(f)
@@ -81,12 +91,18 @@ class Gen3LiteReachEnv(gym.Env):
         self.r_collision_penalty = float(r_cfg["collision_penalty"])
 
         self.obs_noise_std = float(obs_noise_std)
-        self.use_fixed_targets = bool(use_fixed_targets)
-        self.targets: np.ndarray | None = None
-        if self.use_fixed_targets:
-            t_path = Path(targets_path) if targets_path is not None else Path(self.cfg["targets"]["val_path"])
-            if t_path.exists():
-                self.targets = np.load(t_path)["targets"].astype(np.float64)
+
+        # Explicit target source handling (never silently falls back to val/test files).
+        self.target_source_str = str(target_source)
+        if self.target_source_str == "random":
+            self.use_random_targets = True
+            self.targets: np.ndarray | None = None
+        else:
+            t_path = Path(target_source)
+            if not t_path.exists():
+                raise FileNotFoundError(f"Target file not found: {t_path}")
+            self.use_random_targets = False
+            self.targets = np.load(t_path)["targets"].astype(np.float64)
 
         # Action: 6 normalized increments in [-1, 1]
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(6,), dtype=np.float32)
@@ -103,13 +119,14 @@ class Gen3LiteReachEnv(gym.Env):
         self.step_count = 0
         self.true_hold_count = 0
         self.true_bonus_given = False
-        self.true_ever_succeeded = False
+        self.true_ever_held_10 = False
         self.first_success_step: int | None = None
+        self.ep_had_collision = False
+        self.ep_collision_steps = 0
         self.obs_hold_count = 0
         self.obs_bonus_given = False
         self._last_q_meas = np.zeros(6, dtype=np.float64)
         self._last_ee_meas = np.zeros(3, dtype=np.float64)
-        self._last_sat_steps = 0
         self._ep_sat_steps = 0
         self._ep_total_substeps = 0
         self._ep_peak_qfrc = np.zeros(6, dtype=np.float64)
@@ -117,23 +134,39 @@ class Gen3LiteReachEnv(gym.Env):
 
     def set_dynamics_params(
         self,
-        mass_scale: float = 1.0,
-        damping_scale: float = 1.0,
+        mass_scale: float | np.ndarray = 1.0,
+        damping_scale: float | np.ndarray = 1.0,
         frictionloss_nm: np.ndarray | float | None = None,
         obs_noise_std: float | None = None,
     ) -> None:
-        """Apply physical dynamics changes to the sim model ONLY (nominal compensator unchanged)."""
-        self.model.body_mass[:] = self._nominal_body_mass * float(mass_scale)
-        self.model.body_inertia[:] = self._nominal_body_inertia * float(mass_scale)
-        self.model.dof_damping[:6] = self._nominal_dof_damping * float(damping_scale)
+        """Apply physical dynamics changes to the sim model ONLY (nominal compensator unchanged).
+
+        Calls mujoco.mj_setConst(model, data) after updating mass/inertia so MuJoCo
+        recomputes body_subtreemass and invweight0 constants, then resets state.
+        """
+        m_scale = np.asarray(mass_scale, dtype=np.float64)
+        self.model.body_mass[:] = self._nominal_body_mass * m_scale
+        if m_scale.ndim == 0:
+            self.model.body_inertia[:] = self._nominal_body_inertia * float(m_scale)
+        else:
+            self.model.body_inertia[:] = self._nominal_body_inertia * m_scale[:, None]
+
+        d_scale = np.asarray(damping_scale, dtype=np.float64)
+        self.model.dof_damping[:6] = self._nominal_dof_damping * d_scale
+
         if frictionloss_nm is None:
             self.model.dof_frictionloss[:6] = self._nominal_dof_frictionloss
         elif np.isscalar(frictionloss_nm):
             self.model.dof_frictionloss[:6] = float(frictionloss_nm)
         else:
             self.model.dof_frictionloss[:6] = np.asarray(frictionloss_nm, dtype=np.float64)
+
         if obs_noise_std is not None:
             self.obs_noise_std = float(obs_noise_std)
+
+        mujoco.mj_setConst(self.model, self.data)
+        mujoco.mj_resetData(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
 
     def _sample_collision_free_start(self) -> np.ndarray:
         for _ in range(1000):
@@ -186,14 +219,14 @@ class Gen3LiteReachEnv(gym.Env):
 
         obs_hold_frac = min(self.obs_hold_count / float(self.success_hold_req), 1.0)
         obs = np.concatenate([
-            q_meas,                                           # 6
-            self.data.qvel[:6].copy(),                        # 6 (noise-free)
-            self.q_des.copy(),                                # 6 (noise-free)
-            self.target_pos.copy(),                           # 3
-            ee_to_target_meas,                                # 3
-            self.prev_action.copy(),                          # 6
-            np.array([obs_hold_frac], dtype=np.float64),      # 1
-            np.array([1.0 if self.obs_bonus_given else 0.0]), # 1
+            q_meas,                                            # 6
+            self.data.qvel[:6].copy(),                         # 6 (noise-free)
+            self.q_des.copy(),                                 # 6 (noise-free)
+            self.target_pos.copy(),                            # 3
+            ee_to_target_meas,                                 # 3
+            self.prev_action.copy(),                           # 6
+            np.array([obs_hold_frac], dtype=np.float64),       # 1
+            np.array([1.0 if self.obs_bonus_given else 0.0]),  # 1
         ]).astype(np.float32)
         return obs
 
@@ -234,11 +267,12 @@ class Gen3LiteReachEnv(gym.Env):
         self.step_count = 0
         self.true_hold_count = 0
         self.true_bonus_given = False
-        self.true_ever_succeeded = False
+        self.true_ever_held_10 = False
         self.first_success_step = None
+        self.ep_had_collision = False
+        self.ep_collision_steps = 0
         self.obs_hold_count = 0
         self.obs_bonus_given = False
-        self._last_sat_steps = 0
         self._ep_sat_steps = 0
         self._ep_total_substeps = 0
         self._ep_peak_qfrc = np.zeros(6, dtype=np.float64)
@@ -264,7 +298,8 @@ class Gen3LiteReachEnv(gym.Env):
         self.q_des = np.clip(q_des_unclipped, self.joint_low, self.joint_high)
         self.data.ctrl[:6] = self.q_des
 
-        collision = False
+        # Collisions DO NOT end the episode — keep stepping through all substeps.
+        step_collision = False
         step_sat = 0
         for _ in range(self.substeps):
             # Gravity comp ALWAYS uses true qpos from the separate nominal model.
@@ -276,39 +311,46 @@ class Gen3LiteReachEnv(gym.Env):
             if np.any(qa >= self.effort_limits - 1e-6):
                 step_sat += 1
             if self.data.ncon > 0:
-                collision = True
-                break
+                step_collision = True
 
-        self._last_sat_steps = step_sat
         self._ep_sat_steps += step_sat
+        if step_collision:
+            self.ep_had_collision = True
+            self.ep_collision_steps += 1
         self.step_count += 1
 
         # True distance & true success counter (never noisy).
         true_ee = self.data.site_xpos[self.tool_sid].copy()
         true_dist = float(np.linalg.norm(self.target_pos - true_ee))
 
-        if (not collision) and (true_dist < self.success_thresh):
+        if (not self.ep_had_collision) and (true_dist < self.success_thresh):
             self.true_hold_count += 1
         else:
             self.true_hold_count = 0
 
         r_bonus = 0.0
-        if (not self.true_bonus_given) and (self.true_hold_count >= self.success_hold_req):
+        if (
+            (not self.true_bonus_given)
+            and (not self.ep_had_collision)
+            and (self.true_hold_count >= self.success_hold_req)
+        ):
             self.true_bonus_given = True
-            self.true_ever_succeeded = True
+            self.true_ever_held_10 = True
             self.first_success_step = self.step_count
             r_bonus = self.r_success_bonus
 
         r_dist = -self.r_dist_weight * true_dist
         r_smooth = -self.r_smooth_coef * float(np.sum((a_t - self.prev_action) ** 2))
-        r_collision = -self.r_collision_penalty if collision else 0.0
+        r_collision = -self.r_collision_penalty if step_collision else 0.0
         reward = r_dist + r_bonus + r_smooth + r_collision
 
         self.prev_action = a_t.copy()
 
-        terminated = bool(collision)
-        truncated = bool((not terminated) and (self.step_count >= self.max_steps))
+        # Episode never terminates early on collision; always runs to max_steps.
+        terminated = False
+        truncated = bool(self.step_count >= self.max_steps)
 
+        is_success = bool(self.true_ever_held_10 and (not self.ep_had_collision))
         obs = self._compute_obs()
         info = {
             "reward_terms": {
@@ -319,9 +361,11 @@ class Gen3LiteReachEnv(gym.Env):
             },
             "true_distance_m": true_dist,
             "true_hold_count": self.true_hold_count,
-            "is_success": bool(self.true_ever_succeeded),
-            "first_success_step": self.first_success_step,
-            "collision": collision,
+            "is_success": is_success,
+            "first_success_step": self.first_success_step if is_success else None,
+            "step_collision": step_collision,
+            "collision": self.ep_had_collision,
+            "ep_collision_steps": self.ep_collision_steps,
             "joint_limit_hit": limit_hit,
             "ep_joint_limit_hits": self._ep_joint_limit_hits,
             "step_sat_substeps": step_sat,

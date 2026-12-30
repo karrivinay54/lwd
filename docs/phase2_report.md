@@ -1,61 +1,84 @@
 # Phase 2 Report: Environment, Fixed Targets, DLS IK & Speed Benchmark
 
-**Status:** **Gate checks PASSED (no PPO training performed; test targets unused)**
+**Status:** **Updated with all 6 requested spec changes — awaiting approval (no PPO training, test targets unused, not committed)**
 
-## 1. Files Built
-- Config: [configs/phase2_env.yaml](../configs/phase2_env.yaml) (frozen IK: `damping_lambda: 0.1`, `gain_k: 0.5`)
-- Environment: [src/gen3_lite_env.py](../src/gen3_lite_env.py) (`Gen3LiteReachEnv`, `obs=(32,)`, `act=(6,)`, 20 Hz / 25 substeps of `0.002 s`)
-- Nominal model helper (gravity comp + FK + Jacobian): [src/gravity_comp.py](../src/gravity_comp.py) (`NominalGravityCompensator`)
-- DLS IK baseline: [src/ik_controller.py](../src/ik_controller.py) (`DampedLeastSquaresIK`)
-- Target generator: [src/generate_targets.py](../src/generate_targets.py) → `data/targets_val.npz` (seed 101, 100 targets, `z_min=0.067 m`), `data/targets_test.npz` (seed 202, 100 targets, `z_min=0.081 m`, **kept unused**)
-- Unit tests + SB3 `check_env`: [tests/test_phase2_env.py](../tests/test_phase2_env.py) (**5 passed in 8.64s**)
-- Evaluation & benchmark script: [src/phase2_eval.py](../src/phase2_eval.py)
-- Raw Phase 2 output: [results/processed/phase2_validation.json](../results/processed/phase2_validation.json)
+## 1. Spec Changes Recorded in [PLAN.md](../PLAN.md)
+1. **Explicit target source:** `target_source` must be `"random"` (training) or an existing `.npz` path (evaluation). Missing/empty raises `ValueError`; missing file raises `FileNotFoundError`. Training never reads validation/test files.
+2. **Non-terminating collisions:** collisions do **not** end the episode (`terminated=False`, episode runs full 100 steps). `-1.0` is applied **once per control step** with any contact. Success requires the 10-step true-distance hold **and no collision anywhere in the episode**.
+3. **`set_dynamics_params`:** calls `mujoco.mj_setConst(model, data)` after changing mass/inertia, then resets state.
+4. **Extended IK grid on validation targets:** `lambda ∈ {0.1, 0.2, 0.3}`, `k ∈ {0.2, 0.3, 0.4, 0.5}`.
+5. **20,000-step benchmark:** `n_envs ∈ {1, 2, 4}` using `target_source="random"`.
+6. **Phase 4 note:** mass sampled independently **per link**, damping and frictionloss independently **per joint** (not implemented yet).
 
-## 2. Automated Verification (`pytest tests/test_phase2_env.py -v`)
-- `test_sb3_check_env`: **PASSED**
-- `test_obs_noise_isolation_and_true_reward`: **PASSED** (`qvel`/`q_des` clean, `ee_to_target` from nominal FK of `q_meas`, reward uses true `tool_frame`)
-- `test_smoothness_penalty_uses_zero_prev_action`: **PASSED**
-- `test_ik_direction_preserving_scaling`: **PASSED**
-- `test_target_files_valid`: **PASSED**
+## 2. Files Updated
+- [PLAN.md](../PLAN.md)
+- [configs/phase2_env.yaml](../configs/phase2_env.yaml) (frozen IK: `damping_lambda: 0.2`, `gain_k: 0.5`)
+- [src/gen3_lite_env.py](../src/gen3_lite_env.py)
+- [src/phase2_eval.py](../src/phase2_eval.py)
+- [tests/test_phase2_env.py](../tests/test_phase2_env.py)
+- Raw output: [results/processed/phase2_validation.json](../results/processed/phase2_validation.json)
 
-## 3. DLS IK Tuning on Validation Targets ONLY (`data/targets_val.npz`)
-Best config (frozen in `configs/phase2_env.yaml`): **`lambda = 0.1`, `k = 0.5`**.
-- **Success rate:** **`91.0%` (91 / 100)**
-- **Collision rate:** `8.0%` (8 / 100) — straight-line IK hits self/floor on 8 folded/low targets
-- **Final position error:** mean `16.58 mm`, **median `0.11 mm`**, p95 `122.92 mm`, max `494.92 mm`
-- **Time to success (91 successes):** mean `48.62` steps (`2.43 s`)
-- **Torque saturation (`qfrc_actuator`):** `0.00%` (max peak `13.82 Nm` on `joint_2`)
-- **Joint limit hits:** mean `1.03` / episode
+## 3. All Tests (`pytest tests/ -v`)
+**10 / 10 PASSED** (9 in initial run + 1 updated collision test):
+- `test_config_exists_and_valid` PASSED
+- `test_reacher_env_and_ppo_save_resume` PASSED
+- `test_sb3_check_env` PASSED
+- `test_explicit_target_source_and_random_mode` PASSED
+- `test_obs_noise_isolation_and_true_reward` PASSED
+- `test_collision_does_not_terminate_penalizes_once_and_blocks_success` PASSED
+- `test_set_dynamics_params_matches_fresh_model` PASSED (exact match to `1e-12` on `body_mass`, `body_inertia`, `body_subtreemass`, `body_invweight0`, `dof_invweight0`, and 25-step trajectory)
+- `test_smoothness_penalty_uses_zero_prev_action` PASSED
+- `test_ik_direction_preserving_scaling` PASSED
+- `test_target_files_valid` PASSED
 
-Full 15-config grid (`lambda ∈ {0.02, 0.05, 0.1}`, `k ∈ {0.5, 0.8, 1.0, 1.5, 2.0}`) is in [results/processed/phase2_validation.json](../results/processed/phase2_validation.json).
+## 4. Extended DLS IK Tuning (100 validation targets ONLY; test unused)
 
-## 4. Validation Metrics & Reward Term Breakdown (100 val targets, nominal)
+| `lambda` | `k` | Success | Collision eps | Col steps/ep | Final err mean / median (mm) | Torque sat | Total reward mean |
+| :---: | :---: | ---: | ---: | ---: | :---: | ---: | ---: |
+| `0.10` | `0.20` | `89.0%` | `9.0%` | `2.7` | `8.37 / 0.17` | `1.13%` | `-17.98` |
+| `0.10` | `0.30` | `90.0%` | `9.0%` | `2.3` | `8.24 / 0.16` | `1.13%` | `-17.51` |
+| `0.10` | `0.40` | `90.0%` | `9.0%` | `2.2` | `8.13 / 0.11` | `1.13%` | `-17.45` |
+| `0.10` | `0.50` | `91.0%` | `8.0%` | `2.2` | `8.09 / 0.11` | `1.13%` | `-17.38` |
+| `0.20` | `0.20` | `89.0%` | `5.0%` | `2.4` | `5.89 / 0.28` | `1.67%` | `-16.46` |
+| `0.20` | `0.30` | `91.0%` | `5.0%` | `2.4` | `4.41 / 0.18` | `1.69%` | `-16.07` |
+| `0.20` | `0.40` | `93.0%` | `5.0%` | `2.4` | `3.58 / 0.12` | `1.69%` | `-15.90` |
+| **`0.20`** | **`0.50`** | **`94.0%`** | **`5.0%`** | **`2.3`** | **`3.07 / 0.11`** | **`1.69%`** | **`-15.80`** |
+| `0.30` | `0.20` | `80.0%` | `5.0%` | `2.5` | `13.50 / 4.38` | `2.01%` | `-16.87` |
+| `0.30` | `0.30` | `91.0%` | `6.0%` | `2.8` | `8.77 / 0.63` | `2.15%` | `-16.17` |
+| `0.30` | `0.40` | `93.0%` | `7.0%` | `3.2` | `7.39 / 0.23` | `2.21%` | `-16.22` |
+| `0.30` | `0.50` | `93.0%` | `7.0%` | `3.5` | `6.81 / 0.13` | `2.23%` | `-16.28` |
 
-| Metric / Episode Reward Sum Mean | Tuned DLS IK (`λ=0.1, k=0.5`) | Random Policy | Zero-Action Policy |
+- **Best frozen config:** `lambda = 0.2`, `k = 0.5` (`94.0%` success, `5.0%` collision episodes, `3.07 mm` mean / `0.11 mm` median final error).
+- **Grid-edge flag:**
+  - `on_lambda_edge = False` (`0.2` is interior to `[0.1, 0.2, 0.3]`).
+  - **`on_k_edge = True`** (`0.5` is the upper edge of `[0.2, 0.3, 0.4, 0.5]`, and success rose monotonically `89% → 91% → 93% → 94%` at `lambda = 0.2`).
+
+## 5. Baselines & Reward Term Breakdown (100 val targets, nominal)
+
+| Metric / Episode Reward Sum Mean | Tuned DLS IK (`λ=0.2, k=0.5`) | Random Policy | Zero-Action Policy |
 | --- | ---: | ---: | ---: |
-| Success rate | **`91.0%`** | `0.0%` | `0.0%` |
-| Collision rate | `8.0%` | `0.0%` | `0.0%` |
-| Final pos error (mean / median) | `16.58 / 0.11 mm` | `654.68 / 651.05 mm` | `658.01 / 651.50 mm` |
-| Action smoothness `mean ||a_t-a_{t-1}||^2` | `0.037` | `3.965` | `0.000` |
-| Torque saturation (`qfrc_actuator`) | `0.00%` | `0.12%` | `0.00%` |
-| `distance` sum | `-15.82 ± 12.20` | `-66.15 ± 22.10` | `-65.80 ± 23.28` |
-| `success_bonus` sum | `+0.91 ± 0.29` | `0.00` | `0.00` |
-| `action_smoothness` sum | `-0.035 ± 0.007` | `-3.965 ± 0.208` | `0.000` |
-| `collision` sum | `-0.08 ± 0.27` | `0.00` | `0.00` |
-| **Total reward** | **`-15.02 ± 12.38`** | **`-70.11 ± 22.08`** | **`-65.80 ± 23.28`** |
+| Success rate | **`94.0%` (94/100)** | `0.0%` | `0.0%` |
+| Collision episodes | `5.0%` (5/100) | `0.0%` | `0.0%` |
+| Collision steps / ep | `2.32` | `0.00` | `0.00` |
+| Final pos error (mean / median / p95 / max) | `3.07 / 0.11 / 5.63 / 211.87 mm` | `654.68 / 651.05 / 1031.62 / 1202.05 mm` | `658.01 / 651.50 / 1041.20 / 1259.19 mm` |
+| Time to success (mean) | `48.85 steps` (`2.44 s`) | — | — |
+| Action smoothness `mean ||a_t-a_{t-1}||^2` | `0.029` | `3.965` | `0.000` |
+| Joint limit hits (mean / ep) | `2.32` | `0.00` | `0.00` |
+| Torque saturation (`qfrc_actuator`) mean / max | `1.69% / 59.80%` | `0.12% / 1.44%` | `0.00% / 0.00%` |
+| `distance` sum | `-14.39 ± 10.59` | `-66.15 ± 22.10` | `-65.80 ± 23.28` |
+| `success_bonus` sum | `+0.94 ± 0.24` | `0.00` | `0.00` |
+| `action_smoothness` sum | `-0.029 ± 0.006` | `-3.965 ± 0.208` | `0.000` |
+| `collision` sum | `-2.32 ± 10.82` | `0.00` | `0.00` |
+| **Total reward** | **`-15.80 ± 16.76`** | **`-70.11 ± 22.08`** | **`-65.80 ± 23.28`** |
 
-### Reward-scale observation (NO silent changes made — proposal for approval)
-With the current spec (`-distance`, `+1.0` bonus, `-1.0` collision, early exit on collision):
-- A collision terminates the episode immediately with `-1.0`, so **colliding early gives a higher total return than lingering far from the target for 100 steps (`-65.8`)**. This is a classic reward-hacking incentive for PPO.
-- Also, the `+1.0` success bonus is only ~6% of the typical `-15.8` distance sum.
-- **Proposal (if you want to change before Phase 3):** e.g., increase `collision_penalty` to `-50.0` (or `-100.0`, worse than a full 100-step timeout at typical distance), or leave the reward unchanged if you want to strictly follow the original spec and test whether PPO avoids it anyway.
+*Note on reward scale:* Since collisions no longer end the episode early, the early-termination reward-hacking loophole is gone! A colliding robot continues to accrue both `-distance` and `-1.0` on every colliding step.
 
-## 5. Speed Benchmark (Laptop CPU: Ryzen 3 3250U, no rendering)
-| `n_envs` (`DummyVecEnv`) | Total steps | Elapsed (s) | Throughput (`steps/s`) |
+## 6. Speed Benchmark (20,000 steps per setting, `target_source="random"`, laptop CPU)
+
+| `n_envs` (`DummyVecEnv`) | Total env steps | Elapsed (s) | Throughput (`env steps/s`) |
 | :---: | ---: | ---: | ---: |
-| `1` | `200` | `0.344` | `581.5` |
-| **`2`** | `400` | `0.633` | **`631.8`** |
-| `4` | `800` | `2.287` | `349.8` |
+| `1` | `20,000` | `59.23` | `337.6` |
+| `2` | `20,000` | `63.60` | `314.5` |
+| **`4`** | `20,000` | `58.61` | **`341.3`** |
 
-`n_envs = 2` is the fastest setting on the laptop CPU (`~632 env steps/s`).
+Sustained throughput on the Ryzen 3 3250U laptop CPU is ~**315–341 env steps/s** (~1.2M steps/hour).
