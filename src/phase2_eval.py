@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import time
 from pathlib import Path
@@ -135,6 +136,10 @@ def benchmark_speed(cfg_path: str, min_total_steps: int = 20000) -> list[dict[st
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip-benchmark", action="store_true", help="Keep previous speed_benchmark from existing JSON.")
+    args = parser.parse_args()
+
     cfg_path = "configs/phase2_env.yaml"
     cfg = yaml.safe_load(Path(cfg_path).read_text(encoding="utf-8"))
     env = Gen3LiteReachEnv(target_source=VAL_TARGETS, config_path=cfg_path, obs_noise_std=0.0)
@@ -203,8 +208,12 @@ def main() -> None:
     )
     env.close()
 
-    # 3. Speed benchmark (1, 2, 4 DummyVecEnv envs, random training targets, >= 20,000 steps each).
-    speed = benchmark_speed(cfg_path, min_total_steps=20000)
+    # 3. Speed benchmark (or preserve previous results when --skip-benchmark is passed).
+    if args.skip_benchmark and OUT_JSON.exists():
+        speed = json.loads(OUT_JSON.read_text(encoding="utf-8")).get("speed_benchmark", [])
+        print("[Phase 2] Skipping speed benchmark (preserved previous speed_benchmark in JSON).", flush=True)
+    else:
+        speed = benchmark_speed(cfg_path, min_total_steps=20000)
 
     out = {
         "targets_used": str(VAL_TARGETS),

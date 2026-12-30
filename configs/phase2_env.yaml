@@ -40,9 +40,9 @@ targets:
   min_tool_height_m: 0.05
   min_dist_from_start_m: 0.10
 
-# Damped Least Squares IK baseline (best on 100 val targets; note k=0.5 is on upper edge)
+# Damped Least Squares IK baseline (best on 100 val targets; note k=1.0 is on upper edge)
 ik:
   damping_lambda: 0.2
-  gain_k: 0.5
-  tune_lambdas: [0.1, 0.2, 0.3]
-  tune_gains: [0.2, 0.3, 0.4, 0.5]
+  gain_k: 1.0
+  tune_lambdas: [0.15, 0.2, 0.25]
+  tune_gains: [0.5, 0.6, 0.8, 1.0]

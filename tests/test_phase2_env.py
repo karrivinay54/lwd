@@ -64,15 +64,23 @@ def test_collision_does_not_terminate_penalizes_once_and_blocks_success():
     env = Gen3LiteReachEnv(target_source="data/targets_val.npz", config_path="configs/phase2_env.yaml")
     # Put robot into a known self-collision pose (from Phase 1: rand_03 has 23 contacts)
     q_col = np.array([0.8548, -2.0954, -0.2973, 1.9019, 0.9642, -0.8539])
-    # First step lets contact solver settle; use settled pose as target so 10-step hold triggers.
+    # Step 1 triggers a real self-collision (penalized -1.0 once, episode keeps going).
     env.reset(seed=0, options={"start_q": q_col, "target_pos": env.nominal.fk_tool_frame(q_col)})
-    _, _, _, _, settle_info = env.step(np.zeros(6, dtype=np.float32))
+    _, _, terminated, truncated, settle_info = env.step(np.zeros(6, dtype=np.float32))
+    assert terminated is False
+    assert truncated is False
     assert settle_info["step_collision"] is True
     assert settle_info["reward_terms"]["collision"] == -1.0
-    settled_target = env.data.site_xpos[env.tool_sid].copy()
-    env.target_pos = settled_target
 
-    # Hold for 15 more steps right on target: +1.0 bonus MUST be awarded once,
+    # Place arm at rest right on target while ep_had_collision remains True from step 1.
+    q_rest = np.array([0.0, 0.35, -0.9, 0.0, 0.55, 0.0])
+    env.data.qpos[:6] = q_rest
+    env.data.qvel[:6] = 0.0
+    env.q_des = q_rest.copy()
+    env.data.ctrl[:6] = q_rest.copy()
+    env.target_pos = env.nominal.fk_tool_frame(q_rest)
+
+    # Hold for 15 steps right on target: +1.0 bonus MUST be awarded once,
     # while episode success metric MUST stay False because collision occurred on step 1.
     bonus_count = 0
     for _ in range(15):
