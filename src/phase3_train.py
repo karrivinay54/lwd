@@ -23,9 +23,10 @@ import yaml
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from gen3_lite_env import Gen3LiteReachEnv
+from partial_vec_normalize import PartialVecNormalize
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -96,7 +97,7 @@ def vecnorm_path_for_ckpt(ckpt_zip: Path) -> Path:
     return ckpt_zip.parent / f"{stem}_vecnormalize.pkl"
 
 
-def save_paired_checkpoint(model: PPO, vec_env: VecNormalize, checkpoint_dir: Path, steps: int) -> tuple[Path, Path]:
+def save_paired_checkpoint(model: PPO, vec_env: PartialVecNormalize, checkpoint_dir: Path, steps: int) -> tuple[Path, Path]:
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     model_path = checkpoint_dir / f"ppo_gen3_{steps}_steps.zip"
     vn_path = checkpoint_dir / f"ppo_gen3_{steps}_steps_vecnormalize.pkl"
@@ -107,22 +108,17 @@ def save_paired_checkpoint(model: PPO, vec_env: VecNormalize, checkpoint_dir: Pa
 
 def evaluate_on_validation(
     model: PPO,
-    train_vecnorm: VecNormalize,
+    train_vecnorm: PartialVecNormalize,
     env_cfg: str,
     val_targets_path: str,
     n_episodes: int = 100,
     seed: int = 42,
 ) -> dict[str, Any]:
-    """Deterministic evaluation on fixed validation targets using FROZEN VecNormalize stats."""
+    """Deterministic evaluation on fixed validation targets using FROZEN PartialVecNormalize stats."""
     raw_env = Gen3LiteReachEnv(target_source=val_targets_path, config_path=env_cfg, obs_noise_std=0.0)
-    # Copy obs_rms cleanly and freeze updates (never mutate training stats during eval).
-    obs_rms = train_vecnorm.obs_rms
-    clip_obs = train_vecnorm.clip_obs
-    eps = train_vecnorm.epsilon
-
+    # _normalize_obs uses obs_rms without updating it, keeping stats frozen during evaluation.
     def norm_obs(obs: np.ndarray) -> np.ndarray:
-        normed = (obs - obs_rms.mean) / np.sqrt(obs_rms.var + eps)
-        return np.clip(normed, -clip_obs, clip_obs).astype(np.float32)
+        return train_vecnorm._normalize_obs(obs, train_vecnorm.obs_rms)
 
     successes = 0
     collisions = 0
@@ -186,7 +182,7 @@ def evaluate_on_validation(
 class PairedCheckpointCallback(BaseCallback):
     """Saves BOTH SB3 PPO model and VecNormalize stats at exact step counts."""
 
-    def __init__(self, save_freq_steps: int, checkpoint_dir: Path, vec_env: VecNormalize):
+    def __init__(self, save_freq_steps: int, checkpoint_dir: Path, vec_env: PartialVecNormalize):
         super().__init__()
         self.save_freq_steps = int(save_freq_steps)
         self.checkpoint_dir = checkpoint_dir
@@ -213,7 +209,7 @@ class ValEvalCallback(BaseCallback):
         env_cfg: str,
         val_targets_path: str,
         n_episodes: int,
-        vec_env: VecNormalize,
+        vec_env: PartialVecNormalize,
         history_path: Path,
         seed: int = 42,
     ):
@@ -275,8 +271,9 @@ def run_benchmark(cfg: dict[str, Any], bench_steps: int = 8192) -> None:
         for n_envs in [2, 4]:
             print(f"[Benchmark] vec_type={vec_type}, n_envs={n_envs}, steps={bench_steps} (with PPO updates)...", flush=True)
             raw_vec = build_vec_env(cfg["env_config"], "random", n_envs, cfg["seed"], vec_type, monitor_dir=None)
-            vec = VecNormalize(
+            vec = PartialVecNormalize(
                 raw_vec,
+                raw_tail_dims=2,
                 norm_obs=cfg["vec_normalize"]["norm_obs"],
                 norm_reward=cfg["vec_normalize"]["norm_reward"],
                 clip_obs=cfg["vec_normalize"]["clip_obs"],
@@ -373,7 +370,9 @@ def main() -> None:
         if not vn_path.exists():
             raise FileNotFoundError(f"Missing matching VecNormalize stats file: {vn_path}")
         print(f"[Phase 3] Resuming PPO from {ckpt_zip} and VecNormalize from {vn_path}", flush=True)
-        vec_env = VecNormalize.load(str(vn_path), raw_vec)
+        vec_env = PartialVecNormalize.load(str(vn_path), raw_vec)
+        if not isinstance(vec_env, PartialVecNormalize):
+            raise TypeError(f"Expected PartialVecNormalize checkpoint at {vn_path}, got {type(vec_env).__name__}")
         vec_env.training = True
         vec_env.norm_reward = bool(vn_cfg["norm_reward"])
         model = PPO.load(str(ckpt_zip), env=vec_env, device=ppo_cfg["device"])
@@ -383,8 +382,9 @@ def main() -> None:
         reset_num_timesteps = False
     else:
         print(f"[Phase 3] Starting fresh nominal PPO (seed={seed}, n_envs={n_envs}, vec={cfg.get('vec_env_type','dummy')})", flush=True)
-        vec_env = VecNormalize(
+        vec_env = PartialVecNormalize(
             raw_vec,
+            raw_tail_dims=2,
             norm_obs=bool(vn_cfg["norm_obs"]),
             norm_reward=bool(vn_cfg["norm_reward"]),
             clip_obs=float(vn_cfg["clip_obs"]),

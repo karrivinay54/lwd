@@ -98,5 +98,9 @@ Success rate, final position error, time to success, action smoothness, joint li
 - `set_dynamics_params` calls `mujoco.mj_setConst(model, data)` after mass/inertia changes and resets state.
 - Frozen DLS IK baseline: `lambda = 0.2`, `k = 1.0` (`95.0%` validation success, `5.0%` collision episodes, `2.73 mm` mean final error; note `k=1.0` is on the upper grid edge).
 
+## Phase 3 observation normalization fix & failed 3M run note
+- **Failed 3M run (recorded transparently):** A 3M-step Phase 3 nominal PPO run was reported as failed (raw 3M logs/checkpoints are not present in this repo). One contributing bug identified: standard `VecNormalize` normalized the last two observation entries (`obs_hold_frac` in `[0, 1]` and binary `obs_bonus_given` in `{0, 1}`), which can produce extreme spikes once those sparse features turn non-zero after long zero-variance stretches.
+- **Fix (no PPO hyperparameter or reward changes):** Created `PartialVecNormalize` (`src/partial_vec_normalize.py`), a `VecNormalize` subclass with `raw_tail_dims=2` that normalizes and clips only `obs[..., :-2]` and passes the last 2 entries through raw. Used for training, paired checkpoints, resume, and frozen validation evaluation in `src/phase3_train.py`.
+
 ## Start
-Phases 0, 1, and 2 are complete. Begin Phase 3, Stage 1 only (software + 100k laptop stop-and-resume check, speed comparison, Colab notebook, proposed training budget — no long run, no test targets).
+Phases 0, 1, and 2 are complete. Phase 3 observation bug fixed; awaiting approval before running the next Phase 3 training run (no test targets).
