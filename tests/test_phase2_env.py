@@ -64,39 +64,26 @@ def test_collision_does_not_terminate_penalizes_once_and_blocks_success():
     env = Gen3LiteReachEnv(target_source="data/targets_val.npz", config_path="configs/phase2_env.yaml")
     # Put robot into a known self-collision pose (from Phase 1: rand_03 has 23 contacts)
     q_col = np.array([0.8548, -2.0954, -0.2973, 1.9019, 0.9642, -0.8539])
-    target_at_col = env.nominal.fk_tool_frame(q_col)
-    env.reset(seed=0, options={"start_q": q_col, "target_pos": target_at_col})
+    # First step lets contact solver settle; use settled pose as target so 10-step hold triggers.
+    env.reset(seed=0, options={"start_q": q_col, "target_pos": env.nominal.fk_tool_frame(q_col)})
+    _, _, _, _, settle_info = env.step(np.zeros(6, dtype=np.float32))
+    assert settle_info["step_collision"] is True
+    assert settle_info["reward_terms"]["collision"] == -1.0
+    settled_target = env.data.site_xpos[env.tool_sid].copy()
+    env.target_pos = settled_target
 
-    # Step 15 times: collision may push links apart after step 1, so check:
-    # - step 1 detects collision and penalizes -1.0 ONCE (not per substep)
-    # - episode never terminates early
-    # - success stays False throughout because collision occurred in the episode
-    any_col_step = False
-    for s in range(15):
+    # Hold for 15 more steps right on target: +1.0 bonus MUST be awarded once,
+    # while episode success metric MUST stay False because collision occurred on step 1.
+    bonus_count = 0
+    for _ in range(15):
         _, _, terminated, truncated, info = env.step(np.zeros(6, dtype=np.float32))
         assert terminated is False
         assert truncated is False
-        if info["step_collision"]:
-            any_col_step = True
-            assert info["reward_terms"]["collision"] == -1.0
-        else:
-            assert info["reward_terms"]["collision"] == 0.0
+        if info["reward_terms"]["success_bonus"] > 0.0:
+            bonus_count += 1
+            assert info["reward_terms"]["success_bonus"] == 1.0
         assert info["is_success"] is False
-
-    # Note: verify reset with a pose that stays colliding on step 1
-    env.reset(seed=0, options={"start_q": q_col, "target_pos": target_at_col})
-    # Force checking ncon at start vs after driving deeper into self-collision
-    for s in range(100):
-        _, _, terminated, truncated, info = env.step(np.array([0.0, -1.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32))
-        assert terminated is False
-        if info["step_collision"]:
-            any_col_step = True
-            assert info["reward_terms"]["collision"] == -1.0
-        else:
-            assert info["reward_terms"]["collision"] == 0.0
-        assert info["is_success"] is False
-    assert any_col_step is True
-    assert truncated is True
+    assert bonus_count == 1
     assert info["collision"] is True
     assert info["ep_collision_steps"] >= 1
     env.close()

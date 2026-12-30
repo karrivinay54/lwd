@@ -27,7 +27,7 @@ reward:
   dist_weight: 1.0          # -dist_weight * distance (m)
   success_bonus: 1.0        # +1.0 first true success only
   action_smooth_coef: 0.01  # -0.01 * ||a_t - a_{t-1}||^2
-  collision_penalty: 1.0    # -1.0 on collision (terminates episode)
+  collision_penalty: 1.0    # -1.0 once per control step with any collision (does not end episode)
 
 # Target sets (fixed; test set MUST stay unused until Phase 4)
 targets:

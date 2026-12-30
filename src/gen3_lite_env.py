@@ -319,21 +319,18 @@ class Gen3LiteReachEnv(gym.Env):
             self.ep_collision_steps += 1
         self.step_count += 1
 
-        # True distance & true success counter (never noisy).
+        # True distance & true 10-step hold counter (bonus ignores earlier collisions;
+        # episode success metric still requires no collision anywhere in the episode).
         true_ee = self.data.site_xpos[self.tool_sid].copy()
         true_dist = float(np.linalg.norm(self.target_pos - true_ee))
 
-        if (not self.ep_had_collision) and (true_dist < self.success_thresh):
+        if true_dist < self.success_thresh:
             self.true_hold_count += 1
         else:
             self.true_hold_count = 0
 
         r_bonus = 0.0
-        if (
-            (not self.true_bonus_given)
-            and (not self.ep_had_collision)
-            and (self.true_hold_count >= self.success_hold_req)
-        ):
+        if (not self.true_bonus_given) and (self.true_hold_count >= self.success_hold_req):
             self.true_bonus_given = True
             self.true_ever_held_10 = True
             self.first_success_step = self.step_count
