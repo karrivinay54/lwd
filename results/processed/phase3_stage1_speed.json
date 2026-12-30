@@ -1,0 +1,30 @@
+[
+  {
+    "vec_env_type": "dummy",
+    "n_envs": 2,
+    "actual_timesteps": 8192,
+    "elapsed_s": 37.42,
+    "steps_per_sec": 218.9
+  },
+  {
+    "vec_env_type": "dummy",
+    "n_envs": 4,
+    "actual_timesteps": 8192,
+    "elapsed_s": 33.18,
+    "steps_per_sec": 246.9
+  },
+  {
+    "vec_env_type": "subproc",
+    "n_envs": 2,
+    "actual_timesteps": 8192,
+    "elapsed_s": 33.03,
+    "steps_per_sec": 248.0
+  },
+  {
+    "vec_env_type": "subproc",
+    "n_envs": 4,
+    "actual_timesteps": 8192,
+    "elapsed_s": 27.63,
+    "steps_per_sec": 296.5
+  }
+]

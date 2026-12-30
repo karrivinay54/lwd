@@ -91,5 +91,12 @@ README, plots, demo video, limitations, failed experiments. Claim robustness onl
 ## Metrics
 Success rate, final position error, time to success, action smoothness, joint limit violations, collisions.
 
+## Approved Phase 2 decisions
+- Environment: `src/gen3_lite_env.py` (`Gen3LiteReachEnv`), `obs=(32,)`, `act=(6,)`, 20 Hz (25 substeps of `0.002 s`).
+- Fixed targets: `data/targets_val.npz` (100, seed 101) and `data/targets_test.npz` (100, seed 202, unused until Phase 4). Training always uses `target_source="random"`.
+- Collisions do NOT end the episode; `-1.0` applied once per colliding control step. `+1.0` bonus awarded on the first 10-step true-distance hold regardless of earlier collisions; episode `is_success` still requires no collision anywhere in the episode.
+- `set_dynamics_params` calls `mujoco.mj_setConst(model, data)` after mass/inertia changes and resets state.
+- Frozen DLS IK baseline: `lambda = 0.2`, `k = 1.0` (`95.0%` validation success, `5.0%` collision episodes, `2.73 mm` mean final error; note `k=1.0` is on the upper grid edge).
+
 ## Start
-Phases 0 and 1 are complete. Begin Phase 2 only.
+Phases 0, 1, and 2 are complete. Begin Phase 3, Stage 1 only (software + 100k laptop stop-and-resume check, speed comparison, Colab notebook, proposed training budget — no long run, no test targets).

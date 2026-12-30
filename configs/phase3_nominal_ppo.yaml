@@ -1,0 +1,45 @@
+# Phase 3 Stage 1: Nominal PPO configuration (starting from SB3 PPO defaults)
+
+phase: 3
+stage: 1
+seed: 42
+env_config: "configs/phase2_env.yaml"
+
+# Training ALWAYS samples random reachable targets online (never val/test files)
+train_target_source: "random"
+# Periodic evaluation uses validation targets ONLY (test targets unused until Phase 4)
+val_targets_path: "data/targets_val.npz"
+
+# Vectorized environment settings (fastest from Stage 1 PPO benchmark)
+n_envs: 4
+vec_env_type: "subproc"  # "dummy" or "subproc" (benchmarked in Stage 1)
+
+# Stage 1 run length & checkpoints (100k laptop stop-and-resume test)
+total_timesteps: 100000
+checkpoint_freq_steps: 100000  # saves BOTH model .zip AND vecnormalize .pkl
+eval_freq_steps: 50000
+eval_episodes: 100  # all 100 fixed validation targets
+
+# VecNormalize: observations ONLY, NOT rewards
+vec_normalize:
+  norm_obs: true
+  norm_reward: false
+  clip_obs: 10.0
+
+# Stable-Baselines3 PPO defaults (no custom PPO)
+ppo:
+  policy: "MlpPolicy"
+  learning_rate: 0.0003
+  n_steps: 2048
+  batch_size: 64
+  n_epochs: 10
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.0
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  device: "cpu"
+
+paths:
+  output_dir: "results/raw/phase3_stage1_nominal/seed_42/val_check"
